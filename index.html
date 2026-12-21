@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản lý tiệm nail</title>
+<style>
+  :root{--pink:#a8325e;--soft:#fbeef3;--line:#f0dde4}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#fdf8f9;color:#2b2024;line-height:1.45}
+  header{background:linear-gradient(120deg,#8f2750,#c4517c);color:#fff;padding:18px 16px;font-size:21px;font-weight:700;text-align:center}
+  nav{display:flex;gap:8px;padding:10px 16px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;overflow-x:auto;justify-content:safe center}
+  nav button{white-space:nowrap;border-radius:99px;border-color:var(--line)}
+  main{max-width:860px;margin:auto;padding:16px}
+  button{padding:9px 14px;border:1px solid var(--pink);border-radius:8px;background:#fff;color:var(--pink);cursor:pointer;font:inherit;font-weight:500}
+  button.on,button.main{background:var(--pink);border-color:var(--pink);color:#fff}
+  button:disabled{opacity:.4;cursor:default}
+  input,select{padding:9px;border:1px solid #dcc9d0;border-radius:8px;font:inherit;max-width:100%;background:#fff}
+  input[type=checkbox],input[type=radio]{accent-color:var(--pink);width:17px;height:17px;vertical-align:-3px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px;overflow-x:auto;box-shadow:0 2px 10px #a8325e0d}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
+  th{font-size:13px;color:#8a6b76}
+  h2{font-size:18px;margin:0 0 12px;color:#6e1f3f}
+  .muted{color:#85727a;font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+  .item{border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;gap:6px;padding-bottom:10px;background:#fff}
+  .item>:not(.pic){margin:0 10px}
+  .item b{font-size:15px}
+  .item button{margin-top:auto}
+  .pic{aspect-ratio:3/4;background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:40px;position:relative}
+  .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .detail{display:block;width:100%;max-width:300px;margin:0 auto;border-radius:12px}
+  .thumb{width:72px;height:72px;object-fit:cover;border-radius:8px}
+  @media(max-width:520px){main{padding:10px}.card{padding:12px}.grid{grid-template-columns:1fr 1fr;gap:10px}nav{position:static;flex-wrap:wrap;overflow:visible;gap:6px;padding:8px 10px}nav button{padding:7px 11px;font-size:14px}}
+</style>
+</head>
+<body>
+<header>💅 Quản lý tiệm nail</header>
+<nav id="nav"></nav>
+<main id="app"></main>
+<script>
+const KEY = 'nail-salon-v1';
+// Giá tính bằng nghìn đồng: [tên, giá thấp nhất, giá cao nhất, đơn vị, tay nghề cần, phút/đơn vị]
+const MENU = {
+  main: [
+    ['Nhặt da sửa móng',50,50,'bộ',1,30],
+    ['Nhặt da sửa móng + sơn gel trên móng thật',120,120,'bộ',1,60],
+    ['Nhặt da sửa móng + nối đắp gel, sơn trơn',280,280,'bộ',2,90],
+    ['Nhặt da sửa móng + nối đắp bột, sơn trơn',300,300,'bộ',2,90],
+    ['Nhặt da sửa móng + nối nhúng bột, sơn trơn',350,350,'bộ',2,90],
+    ['Nhặt da sửa móng + nối móng úp, sơn trơn',250,250,'bộ',2,75]],
+  extra: [
+    ['Đắp nhũ',10,10,'ngón',1,3], ['Đắp hoa nổi',10,10,'ngón',3,5], ['Ẩn xà cừ',20,20,'ngón',2,5],
+    ['Hoa chìm',10,10,'ngón',2,5], ['Hoa dán 3D',5,5,'ngón',1,2], ['Hoa fantasy',20,100,'hoa',3,10],
+    ['Đá hình',10,60,'viên',1,2], ['Đá chân bằng',2,20,'viên',1,1], ['Vẽ cọ nét',5,20,'ngón',3,5],
+    ['Làm loang, tráng gương, flash, mắt mèo',10,10,'ngón',2,3], ['Tháo móng nối',50,50,'bàn',1,10],
+    ['Fill gel',100,100,'lần',2,45], ['Charm và phụ kiện',10,100,'món',1,3],
+    ['Sơn cứng móng',50,50,'lần',1,10], ['Chà gót',150,150,'lần',1,30]]
+};
+const menu = () => Object.entries(MENU).flatMap(([group, list]) => list.map(x =>
+  ({group, name:x[0], price:x[1], max:x[2], unit:x[3], level:x[4], minutes:x[5]}))).map((x, i) => ({id:i + 1, ...x}));
+const blank = () => ({version:2, staff: [], tickets: [], seq: 1, services: menu(), rules: {fullTurn: 100, fastRatio: 0.7}});
+let db = blank();
+try {
+  const old = JSON.parse(localStorage.getItem(KEY));
+  // Dữ liệu bản cũ tính bằng đô: chỉ giữ lại danh sách thợ
+  if (old) db = old.version === 2 ? old : {...db, staff: old.staff, seq: old.seq};
+} catch (e) {}
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => (n * 1000).toLocaleString('vi-VN') + 'đ';
+const day = t => new Date(t).toLocaleDateString('en-CA');
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const byId = (list, id) => list.find(x => x.id === Number(id));
+const newId = () => db.seq++ + 100;
+const table = (head, rows) => rows.length
+  ? `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`
+  : '<p class="muted">Chưa có dữ liệu.</p>';
+const card = (title, body) => `<div class="card"><h2>${title}</h2>${body}</div>`;
+
+let tab = 'turn', reportDay = day(Date.now());
+const emptyCart = () => ({main:0, items:{}, custom:[], customer:'', phone:'', who:0, asked:false});
+let cart = emptyCart();
+const tabs = {catalog:'Ngân hàng mẫu', turn:'Bảng turn', order:'Tạo phiếu', doing:'Đang làm', money:'Doanh thu', perf:'Performance', setup:'Cài đặt'};
+
+const busy = s => db.tickets.some(t => t.staffId === s.id && !t.end);
+const turnsToday = s => sum(db.tickets.filter(t => t.staffId === s.id && t.end && day(t.end) === day(Date.now())), t => t.turn);
+const isIn = s => s.inAt && day(s.inAt) === day(Date.now());
+// Thứ tự: ít turn hơn đứng trước, bằng nhau thì ai check-in sớm hơn đứng trước
+const queue = () => db.staff.filter(isIn).sort((a, b) => turnsToday(a) - turnsToday(b) || a.inAt - b.inAt);
+const done = () => db.tickets.filter(t => t.end && day(t.end) === reportDay);
+
+// Các dòng trong báo giá hiện tại
+function quote() {
+  const main = byId(db.services, cart.main);
+  const lines = main ? [{...main, qty:1, each:main.price}] : [];
+  for (const [id, it] of Object.entries(cart.items)) lines.push({...byId(db.services, id), ...it});
+  lines.push(...cart.custom);
+  return {lines, total:sum(lines, l => l.each * l.qty), minutes:sum(lines, l => l.minutes * l.qty),
+    level:Math.max(1, ...lines.map(l => l.level))};
+}
+const range = x => x.max > x.price ? `${money(x.price)} - ${money(x.max)}` : money(x.price);
+function pickExtra(id, on) {
+  if (on) cart.items[id] = {qty:1, each:byId(db.services, id).price}; else delete cart.items[id];
+  render();
+}
+function setQty(id, v) { cart.items[id].qty = Math.max(1, Math.round(Number(v)) || 1); render(); }
+function setEach(id, v) {
+  const x = byId(db.services, id);
+  cart.items[id].each = Math.min(x.max, Math.max(x.price, Number(v) || x.price)); render();
+}
+
+// Thu nhỏ ảnh trước khi lưu để không đầy bộ nhớ trình duyệt
+function shrink(file, then) {
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const k = Math.min(1, 900 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url); then(c.toDataURL('image/jpeg', 0.82));
+  };
+  img.onerror = () => alert('Không đọc được ảnh này.');
+  img.src = url;
+}
+const SEED = [
+  {"id": "s1", "cat": "meo", "name": "Mắt mèo 1", "price": 220, "level": 2, "minutes": 75, "img": "img/meo-1.jpg"},
+  {"id": "s2", "cat": "meo", "name": "Mắt mèo 2", "price": 220, "level": 2, "minutes": 75, "img": "img/meo-2.jpg"},
+  {"id": "s3", "cat": "meo", "name": "Mắt mèo 3", "price": 220, "level": 2, "minutes": 75, "img": "img/meo-3.jpg"},
+  {"id": "s4", "cat": "guong", "name": "Tráng gương 1", "price": 220, "level": 2, "minutes": 75, "img": "img/guong-1.jpg"},
+  {"id": "s5", "cat": "guong", "name": "Tráng gương 2", "price": 220, "level": 2, "minutes": 75, "img": "img/guong-2.jpg"},
+  {"id": "s6", "cat": "guong", "name": "Tráng gương 3", "price": 220, "level": 2, "minutes": 75, "img": "img/guong-3.jpg"},
+  {"id": "s7", "cat": "french", "name": "French 1", "price": 220, "level": 2, "minutes": 75, "img": "img/french-1.jpg"},
+  {"id": "s8", "cat": "french", "name": "French 2", "price": 220, "level": 2, "minutes": 75, "img": "img/french-2.jpg"},
+  {"id": "s9", "cat": "deco", "name": "French đính kim tuyến", "price": 260, "level": 3, "minutes": 90, "img": "img/deco-1.jpg"},
+  {"id": "s10", "cat": "deco", "name": "Má hồng vẽ tim", "price": 240, "level": 3, "minutes": 90, "img": "img/deco-2.jpg"},
+  {"id": "s11", "cat": "hong", "name": "Má hồng 2", "price": 220, "level": 2, "minutes": 75, "img": "img/hong-1.jpg"},
+  {"id": "s12", "cat": "hong", "name": "Má hồng 3", "price": 220, "level": 2, "minutes": 75, "img": "img/hong-2.jpg"}
+];
+const CATS = {meo:'Sơn mắt mèo', guong:'Sơn tráng gương', french:'Sơn French', hong:'Sơn má hồng', ombre:'Sơn ombre',
+  design:'Nail thiết kế', stone:'Nail đính đá', art:'Nail vẽ', flower:'Nail hoa nổi', shell:'Nail ẩn xà cừ', deco:'Nail trang trí'};
+const PAINT_CATS = ['meo','guong','french','hong','ombre'];
+// Giá gợi ý khi thêm mẫu mới (nghìn đồng)
+const SUGGEST = {meo:220, guong:220, french:220, hong:220, ombre:220, design:250, stone:240, art:220, flower:220, shell:320, deco:240};
+// Giá sơn cho mẫu khách tự chọn (nghìn đồng, đã gồm nhặt da sửa móng)
+const PAINT = [['Sơn gel trơn',120,1,60], ['Sơn mắt mèo',220,2,75], ['Sơn tráng gương',220,2,75], ['Sơn French',220,2,75], ['Sơn má hồng / loang',220,2,75]];
+const UP_PRICE = 130; // nối móng úp 250 trừ sơn gel 120
+let bankCat = '', picked = '';
+const samples = () => SEED.concat(db.samples || []);
+
+const addons = () => `<p><label><input type="checkbox" name="up"> Up móng (+${money(UP_PRICE)})</label></p>
+  <p><label>Tháo móng <select name="off"><option value="0">Không</option><option value="1">1 bàn (+${money(50)})</option><option value="2">2 bàn (+${money(100)})</option></select></label></p>`;
+function addonLines(f) {
+  const lines = [], off = Number(f.off.value);
+  if (f.up.checked) lines.push({name:'Up móng', each:UP_PRICE, qty:1, level:2, minutes:30});
+  if (off) lines.push({name:'Tháo móng (bàn)', each:50, qty:off, level:1, minutes:10});
+  return lines;
+}
+function openCat(c) { bankCat = c; picked = ''; render(); }
+function pick(id) { picked = id; render(); }
+function addSample(e) {
+  e.preventDefault(); const x = samples().find(v => v.id === picked);
+  cart.custom.push({name:x.name, each:x.price, qty:1, level:x.level, minutes:x.minutes, img:x.img}, ...addonLines(e.target.elements));
+  picked = ''; tab = 'order'; render();
+}
+function keepSample(x) { db.samples = [...(db.samples || []), {id:'u' + newId(), ...x}]; }
+function uploadSample(e) {
+  e.preventDefault(); const f = e.target.elements;
+  const x = {cat:bankCat, name:f.n.value.trim(), price:Number(f.p.value), level:Number(f.l.value), minutes:Number(f.m.value)};
+  shrink(f.photo.files[0], img => { keepSample({...x, img}); save(); });
+}
+function removeSample(id) { if (confirm('Xoá mẫu này?')) { db.samples = db.samples.filter(x => x.id !== id); picked = ''; save(); } }
+function addCustom(e) {
+  e.preventDefault(); const f = e.target.elements;
+  const paint = PAINT[f.paint.value], qty = Number(f.qty.value) || 0, each = Number(f.charm.value) || 0;
+  const name = f.n.value.trim() || 'Mẫu khách chọn', extra = addonLines(f);
+  const keep = f.keep.checked, cat = f.cat.value;
+  shrink(f.photo.files[0], img => {
+    const lines = [{name:`${name} (${paint[0]})`, each:paint[1], qty:1, level:paint[2], minutes:paint[3], img}];
+    if (qty && each) lines.push({name:'Charm', each, qty, level:1, minutes:3});
+    cart.custom.push(...lines, ...extra);
+    if (keep) keepSample({cat, name, price:paint[1] + qty * each, level:paint[2], minutes:paint[3] + qty * 3, img});
+    tab = 'order'; keep ? save() : render();
+  });
+}
+function dropCustom(i) { cart.custom.splice(i, 1); render(); }
+const levelSelect = () => '<select name="l"><option value="1">Tay nghề 1</option><option value="2" selected>Tay nghề 2</option><option value="3">Tay nghề 3</option></select>';
+
+const views = {
+  catalog() {
+    const back = '<p><button onclick="openCat(\'\')">← Các kiểu sơn</button></p>';
+    const tile = ([k, v]) => {
+      const list = samples().filter(x => x.cat === k);
+      return `<div class="item"><div class="pic">💅${list[0] ? `<img src="${list[0].img}" alt="${v}">` : ''}</div><b>${v}</b>
+        <span class="muted">${list.length ? list.length + ' mẫu' : 'Chưa có ảnh'}</span><button class="main" onclick="openCat('${k}')">Xem mẫu</button></div>`;
+    };
+    const tiles = paint => Object.entries(CATS).filter(([k]) => PAINT_CATS.includes(k) === paint).map(tile).join('');
+    if (!bankCat) return card('Theo loại sơn', `<div class="grid">${tiles(true)}</div>`) +
+      card('Nail thiết kế và trang trí', `<div class="grid">${tiles(false)}</div>`) +
+      card('Mẫu khách tự chọn', `<p class="muted">Báo giá theo sơn và charm</p><button class="main" onclick="openCat('own')">📷 Báo giá riêng</button>`);
+    if (bankCat === 'own') return back + card('Báo giá mẫu khách tự chọn', `<form onsubmit="addCustom(event)">
+      <p><label>Ảnh khách đưa <input type="file" name="photo" accept="image/*" required></label></p>
+      <p><input name="n" placeholder="Tên mẫu"></p>
+      <p><label>Loại sơn <select name="paint">${PAINT.map((x, i) => `<option value="${i}">${x[0]} - ${money(x[1])}</option>`).join('')}</select></label></p>
+      <p><label>Số charm <input name="qty" type="number" min="0" value="0" style="width:70px"></label>
+        <label>Giá mỗi charm (nghìn đ, 10-100) <input name="charm" type="number" min="10" max="100" value="10" style="width:80px"></label></p>
+      ${addons()}
+      <p><label><input type="checkbox" name="keep"> Lưu vào ngân hàng mẫu, mục
+        <select name="cat">${Object.entries(CATS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></p>
+      <button class="main">Thêm vào báo giá</button></form>`);
+    const x = samples().find(v => v.id === picked);
+    if (x) return `<p><button onclick="pick('')">← ${CATS[bankCat]}</button></p>` + card(esc(x.name),
+      `<img src="${x.img}" alt="${esc(x.name)}" class="detail">
+       <h2>Giá mẫu: ${money(x.price)}</h2><form onsubmit="addSample(event)">${addons()}<button class="main">Thêm vào báo giá</button></form>
+       ${x.id[0] === 'u' ? `<p><button onclick="removeSample('${x.id}')">Xoá mẫu</button></p>` : ''}`);
+    return back + card(CATS[bankCat], `<div class="grid">${samples().filter(v => v.cat === bankCat).map(v =>
+        `<div class="item"><div class="pic"><img src="${v.img}" alt="${esc(v.name)}"></div><b>${esc(v.name)}</b><span>${money(v.price)}</span>
+         <button class="main" onclick="pick('${v.id}')">Chọn mẫu</button></div>`).join('') || '<p class="muted">Chưa có mẫu.</p>'}</div>`) +
+      card('Thêm ảnh vào mục này', `<form class="row" onsubmit="uploadSample(event)">
+        <input type="file" name="photo" accept="image/*" required><input name="n" placeholder="Tên mẫu" required>
+        <input name="p" type="number" min="1" placeholder="Giá (nghìn đ)" value="${SUGGEST[bankCat]}" required style="width:130px">
+        <input name="m" type="number" min="1" value="75" title="Phút" style="width:80px"> phút ${levelSelect()}
+        <button class="main">Lưu mẫu</button></form>`);
+  },
+  turn() {
+    const rows = queue().map((s, i) => [i + 1, esc(s.name), turnsToday(s), busy(s) ? '🔴 Đang làm' : '🟢 Rảnh']);
+    const away = db.staff.filter(s => !isIn(s));
+    return card('Thứ tự turn hôm nay', table(['#','Thợ','Số turn','Trạng thái'], rows)) +
+      card('Check-in', away.length
+        ? `<div class="row">${away.map(s => `<button onclick="checkIn(${s.id})">${esc(s.name)}</button>`).join('')}</div>`
+        : `<p class="muted">${db.staff.length ? 'Tất cả thợ đã check-in.' : 'Hãy thêm thợ trong mục Cài đặt.'}</p>`);
+  },
+  order() {
+    const q = quote(), free = queue().filter(s => !busy(s) && s.level >= q.level);
+    const chosen = free.find(s => s.id === cart.who) || free[0];
+    const group = g => db.services.filter(x => x.group === g);
+    const mains = `<p><label><input type="radio" name="main" ${cart.main ? '' : 'checked'} onchange="cart.main=0;render()"> Không chọn (chỉ làm dịch vụ lẻ)</label></p>` +
+      group('main').map(x => `<p><label><input type="radio" name="main" ${cart.main === x.id ? 'checked' : ''} onchange="cart.main=${x.id};render()"> ${esc(x.name)} - <b>${range(x)}</b></label></p>`).join('');
+    const extras = table(['Mẫu / họa tiết','Giá','Số lượng','Giá báo (nghìn đ)'], group('extra').map(x => {
+      const it = cart.items[x.id];
+      return [`<label><input type="checkbox" ${it ? 'checked' : ''} onchange="pickExtra(${x.id},this.checked)"> ${esc(x.name)}</label>`,
+        `${range(x)} / ${esc(x.unit)}`,
+        it ? `<input type="number" min="1" value="${it.qty}" style="width:70px" onchange="setQty(${x.id},this.value)">` : '',
+        it && x.max > x.price ? `<input type="number" min="${x.price}" max="${x.max}" value="${it.each}" style="width:80px" onchange="setEach(${x.id},this.value)">` : ''];
+    }));
+    const why = db.staff.filter(s => !free.includes(s)).map(s => `<p class="muted">${esc(s.name)}: ${
+      !isIn(s) ? `chưa check-in hôm nay <button onclick="checkIn(${s.id})">Check-in</button>`
+      : busy(s) ? 'đang có phiếu chưa thanh toán (xem mục Đang làm)'
+      : `chưa đủ tay nghề (cần mức ${q.level})`}</p>`).join('');
+    return card('1. Khách hàng', `<div class="row">
+        <input placeholder="Tên khách" value="${esc(cart.customer)}" onchange="cart.customer=this.value">
+        <input placeholder="Số điện thoại" value="${esc(cart.phone)}" onchange="cart.phone=this.value"></div>`) +
+      card('2. Dịch vụ chính', mains) + card('3. Dịch vụ lẻ và họa tiết', extras) +
+      card('Mẫu móng đã chọn', `<p><button onclick="tab='catalog';openCat('')">Mở ngân hàng mẫu</button></p>
+        <div class="row">${cart.custom.map((c, i) => `<div>${c.img ? `<img class="thumb" src="${c.img}" alt="${esc(c.name)}"><br>` : ''}${esc(c.name)} · ${money(c.each * c.qty)}
+          <button onclick="dropCustom(${i})">Bỏ</button></div>`).join('')}</div>`) +
+      card('4. Báo giá', table(['Dịch vụ','SL','Đơn giá','Thành tiền'], q.lines.map(l => [esc(l.name), l.qty, money(l.each), money(l.each * l.qty)])) +
+        `<h2>Tổng: ${money(q.total)}</h2><p class="muted">Dự kiến ${q.minutes} phút · cần tay nghề mức ${q.level}</p>
+        <div class="row"><label>Thợ <select onchange="cart.who=Number(this.value)">${free.map((s, i) =>
+          `<option value="${s.id}" ${s === chosen ? 'selected' : ''}>${esc(s.name)}${i ? '' : ' (tới lượt)'}</option>`).join('')}</select></label>
+        <label><input type="checkbox" ${cart.asked ? 'checked' : ''} onchange="cart.asked=this.checked"> Khách chỉ định</label>
+        <button class="main" ${free.length && q.lines.length ? '' : 'disabled'} onclick="start(${chosen ? chosen.id : 0})">Khách chốt, bắt đầu làm</button>
+        <button onclick="cart=emptyCart();render()">Làm lại báo giá</button></div>${why}`);
+  },
+  doing() {
+    const list = db.tickets.filter(t => !t.end);
+    return list.length ? list.map(t => card(`Thợ ${esc(byId(db.staff, t.staffId).name)}`,
+      `${(t.photos || []).map(p => `<img class="thumb" src="${p}" alt="Mẫu khách chọn">`).join(' ')}<p>${esc(t.service)}</p><p class="muted">${t.customer ? esc(t.customer) + ' · ' : ''}${money(t.price)} · bắt đầu ${new Date(t.start).toLocaleTimeString('vi-VN')}${t.asked ? ' · khách chỉ định' : ''}</p>
+      <div class="row"><label>Tip (nghìn đ) <input type="number" id="tip${t.id}" min="0" value="0" style="width:90px"></label>
+      <select id="pay${t.id}"><option>Tiền mặt</option><option>Thẻ</option></select>
+      <select id="rate${t.id}"><option value="">Chưa đánh giá</option>${[5,4,3,2,1].map(n => `<option value="${n}">${n} sao</option>`).join('')}</select>
+      <button class="main" onclick="finish(${t.id})">Thanh toán</button>
+      <button onclick="cancel(${t.id})">Huỷ phiếu</button></div>`)).join('')
+      : card('Đang làm', '<p class="muted">Không có phiếu nào.</p>');
+  },
+  money() {
+    const list = done();
+    const rows = db.staff.map(s => {
+      const mine = list.filter(t => t.staffId === s.id), rev = sum(mine, t => t.price), tip = sum(mine, t => t.tip);
+      return [esc(s.name), mine.length, money(rev), money(tip), money(rev * s.rate / 100 + tip)];
+    });
+    return datePicker() +
+      card(`Tổng doanh thu: ${money(sum(list, t => t.price))}`, `<p class="muted">Tiền mặt ${money(sum(list.filter(t => t.pay === 'Tiền mặt'), t => t.price + t.tip))} · Thẻ ${money(sum(list.filter(t => t.pay === 'Thẻ'), t => t.price + t.tip))} (gồm tip)</p>` +
+        table(['Thợ','Số phiếu','Doanh thu','Tip','Thợ nhận'], rows)) +
+      card('Chi tiết phiếu', table(['Giờ','Thợ','Dịch vụ','Giá','Turn','Làm lại'], list.map(t => [
+        new Date(t.end).toLocaleTimeString('vi-VN'), esc(byId(db.staff, t.staffId).name), esc(t.service), money(t.price), t.turn,
+        `<input type="checkbox" ${t.redo ? 'checked' : ''} onchange="redo(${t.id},this.checked)">`])));
+  },
+  perf() {
+    const rows = db.staff.map(s => {
+      const mine = done().filter(t => t.staffId === s.id), rated = mine.filter(t => t.rating);
+      const mins = t => (t.end - t.start) / 60000;
+      return [esc(s.name), mine.length, sum(mine, t => t.turn),
+        mine.length ? Math.round(sum(mine, t => mins(t) / t.minutes) / mine.length * 100) + '%' : '-',
+        mine.filter(t => mins(t) < t.minutes * db.rules.fastRatio).length,
+        mine.filter(t => t.redo).length,
+        rated.length ? (sum(rated, t => t.rating) / rated.length).toFixed(1) : '-',
+        mine.filter(t => t.asked).length];
+    });
+    return datePicker() + card('Performance theo thợ',
+      table(['Thợ','Khách','Turn','Thời gian so với chuẩn','Làm quá nhanh','Làm lại','Sao TB','Được chỉ định'], rows));
+  },
+  setup() {
+    return card('Thợ', table(['Tên','Tay nghề','Hoa hồng'], db.staff.map(s => [esc(s.name), s.level, s.rate + '%'])) +
+        `<form class="row" onsubmit="addStaff(event)"><input name="n" placeholder="Tên thợ" required>
+        <select name="l"><option value="1">Tay nghề 1</option><option value="2">Tay nghề 2</option><option value="3">Tay nghề 3</option></select>
+        <input name="r" type="number" min="0" max="100" value="60" style="width:90px"> %<button class="main">Thêm thợ</button></form>`) +
+      card('Ngân hàng mẫu', table(['Tên','Giá','Đơn vị','Tay nghề cần','Phút'], db.services.map(x => [esc(x.name), range(x), esc(x.unit),
+          `<select onchange="setLevel(${x.id},this.value)">${[1,2,3].map(n => `<option ${x.level === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`, x.minutes])) +
+        `<form class="row" onsubmit="addService(event)"><input name="n" placeholder="Tên mẫu" required>
+        <select name="g"><option value="extra">Họa tiết / dịch vụ lẻ</option><option value="main">Dịch vụ chính</option></select>
+        <input name="p" type="number" min="0" placeholder="Giá (nghìn)" required style="width:110px">
+        <input name="u" placeholder="Đơn vị" value="ngón" style="width:80px">
+        <select name="l"><option value="1">Tay nghề 1</option><option value="2">Tay nghề 2</option><option value="3">Tay nghề 3</option></select>
+        <input name="m" type="number" min="1" placeholder="Phút" required style="width:90px"><button class="main">Thêm mẫu</button></form>`) +
+      card('Quy tắc turn', `<label>Giá từ <input type="number" min="0" value="${db.rules.fullTurn}" style="width:90px" onchange="db.rules.fullTurn=Number(this.value);save()"> nghìn đồng trở lên tính 1 turn, thấp hơn tính 0.5</label>`) +
+      card('Dữ liệu', '<button onclick="reset()">Xoá toàn bộ dữ liệu</button>');
+  }
+};
+
+const datePicker = () => `<div class="card"><label>Ngày <input type="date" value="${reportDay}" onchange="reportDay=this.value;render()"></label></div>`;
+
+function render() {
+  $('nav').innerHTML = Object.entries(tabs).map(([k, v]) => `<button class="${k === tab ? 'on' : ''}" onclick="tab='${k}';render()">${v}</button>`).join('');
+  $('app').innerHTML = views[tab]();
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { alert('Trình duyệt không lưu được dữ liệu.'); }
+  render();
+}
+function checkIn(id) { byId(db.staff, id).inAt = Date.now(); save(); }
+function start(staffId) {
+  const s = byId(db.staff, staffId), q = quote();
+  if (!s || busy(s) || !q.lines.length || s.level < q.level) return;
+  db.tickets.push({id:newId(), staffId:s.id, customer:cart.customer.trim(), phone:cart.phone.trim(),
+    service:q.lines.map(l => l.qty > 1 ? `${l.name} x${l.qty}` : l.name).join(' + '),
+    price:q.total, minutes:q.minutes, photos:cart.custom.map(c => c.img).filter(Boolean), asked:cart.asked, start:Date.now()});
+  cart = emptyCart(); tab = 'doing'; save();
+}
+function finish(id) {
+  const t = byId(db.tickets, id);
+  Object.assign(t, {tip:Math.max(0, Number($('tip' + id).value) || 0), pay:$('pay' + id).value,
+    rating:Number($('rate' + id).value) || 0, end:Date.now(), turn:t.price >= db.rules.fullTurn ? 1 : 0.5});
+  reportDay = day(t.end); save();
+}
+function cancel(id) { if (confirm('Huỷ phiếu này?')) { db.tickets = db.tickets.filter(t => t.id !== id); save(); } }
+function redo(id, v) { byId(db.tickets, id).redo = v; save(); }
+function addStaff(e) {
+  e.preventDefault(); const f = e.target.elements;
+  db.staff.push({id:newId(), name:f.n.value.trim(), level:Number(f.l.value), rate:Number(f.r.value)}); save();
+}
+function addService(e) {
+  e.preventDefault(); const f = e.target.elements, price = Number(f.p.value);
+  db.services.push({id:newId(), group:f.g.value, name:f.n.value.trim(), price, max:price, unit:f.u.value.trim(), level:Number(f.l.value), minutes:Number(f.m.value)}); save();
+}
+function setLevel(id, v) { byId(db.services, id).level = Number(v); save(); }
+function reset() { if (confirm('Xoá hết dữ liệu?')) { db = blank(); cart = emptyCart(); save(); } }
+render();
+</script>
+</body>
+</html>
